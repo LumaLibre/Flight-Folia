@@ -21,6 +21,7 @@ package ca.tweetzy.flight.utils.input;
 import ca.tweetzy.flight.FlightPlugin;
 import ca.tweetzy.flight.gui.GUISessionLock;
 import ca.tweetzy.flight.gui.Gui;
+import ca.tweetzy.flight.gui.GuiManager;
 import com.cryptomorin.xseries.messages.ActionBar;
 import com.cryptomorin.xseries.messages.Titles;
 import com.tcoded.folialib.wrapper.task.WrappedTask;
@@ -70,10 +71,10 @@ public abstract class Input implements Listener, Runnable {
     public Input(@NonNull final JavaPlugin plugin, @NonNull final Player player) {
         this.plugin = plugin;
         this.player = player;
-        
+
         // Register this input as active
         InputSessionLock.start(player.getUniqueId(), this);
-        
+
         // Save reference to open GUI and ensure it allows closing
         this.savedGui = GUISessionLock.get(player.getUniqueId());
         if (this.savedGui != null) {
@@ -83,7 +84,7 @@ public abstract class Input implements Listener, Runnable {
             // Preserve the session lock so GUI can reopen after input
             this.preserveSession = true;
         }
-        
+
         // Close inventory automatically - TitleInput handles this
         FlightPlugin.getInstance().getScheduler().runAtEntityLater(player, t -> player.closeInventory(), 1L);
         this.task = FlightPlugin.getInstance().getScheduler().runAtEntityTimer(player, this, 1L, 1L);
@@ -155,7 +156,7 @@ public abstract class Input implements Listener, Runnable {
      */
     private Gui getGuiFromHolder(InventoryHolder holder) {
         if (holder == null) return null;
-        
+
         // Initialize the cached method if needed (thread-safe)
         if (getGUIMethod == null) {
             synchronized (methodLock) {
@@ -169,7 +170,7 @@ public abstract class Input implements Listener, Runnable {
                 }
             }
         }
-        
+
         // Use the cached method to invoke (much faster than getMethod() each time)
         try {
             return (Gui) getGUIMethod.invoke(holder);
@@ -230,7 +231,7 @@ public abstract class Input implements Listener, Runnable {
                         this.allowNextGuiOpen = false;
                         return;
                     }
-                    
+
                     // Check if this GUI is from the same plugin context by checking if it's transitioning
                     // Give a small delay to allow transition flags to be set properly
                     // This handles the case where a GUI opens right after TitleInput completes
@@ -241,25 +242,25 @@ public abstract class Input implements Listener, Runnable {
                             // Transition flag was set, this is intentional - allow it
                             return;
                         }
-                        
+
                         // Still not transitioning and we're still in input mode - close it
                         if (!this.closed && !this.exiting && this.player.isOnline()) {
-                            Inventory currentTop = this.player.getOpenInventory().getTopInventory();
+                            Inventory currentTop = GuiManager.getTopInventoryCompat(this.player.getOpenInventory());
                             if (currentTop != null && currentTop.equals(e.getInventory())) {
                                 this.player.closeInventory();
                             }
                         }
                     }, 1L);
-                    
+
                     gui.setAllowClose(true);
                 } else if (this.savedGui != null) {
                     // Fallback to saved GUI if reflection fails
                     this.savedGui.setAllowClose(true);
-                    
+
                     // Close with delay to allow transitions
                     FlightPlugin.getInstance().getScheduler().runAtEntityLater(this.player, () -> {
                         if (!this.closed && !this.exiting && this.player.isOnline()) {
-                            Inventory currentTop = this.player.getOpenInventory().getTopInventory();
+                            Inventory currentTop = GuiManager.getTopInventoryCompat(this.player.getOpenInventory());
                             if (currentTop != null && currentTop.equals(e.getInventory())) {
                                 this.player.closeInventory();
                             }
@@ -268,9 +269,11 @@ public abstract class Input implements Listener, Runnable {
                 } else {
                     // No GUI info available, close immediately
                     FlightPlugin.getInstance().getScheduler().runAtEntity(this.player, (t) -> {
-                        if (this.player.isOnline() && 
-                            this.player.getOpenInventory().getTopInventory().equals(e.getInventory())) {
-                            this.player.closeInventory();
+                        if (this.player.isOnline()) {
+                            Inventory currentTop = GuiManager.getTopInventoryCompat(this.player.getOpenInventory());
+                            if (currentTop != null && currentTop.equals(e.getInventory())) {
+                                this.player.closeInventory();
+                            }
                         }
                     });
                 }
@@ -293,7 +296,7 @@ public abstract class Input implements Listener, Runnable {
     public void close(boolean completed) {
         if (this.closed) return; // Prevent double-closing
         this.closed = true;
-        
+
         // Security: Always unregister input session, even if something goes wrong
         try {
             // Unregister this input as active
@@ -302,22 +305,22 @@ public abstract class Input implements Listener, Runnable {
             // Log but continue cleanup
             Bukkit.getLogger().warning("Error ending input session: " + e.getMessage());
         }
-        
+
         try {
             HandlerList.unregisterAll(this);
         } catch (Exception e) {
             // Already unregistered or error, continue
         }
-        
+
         try {
             this.task.cancel();
         } catch (Exception e) {
             // Task already cancelled or error, continue
         }
-        
+
         // Clear the preserve session flag when closing
         this.preserveSession = false;
-        
+
         if (!completed) {
             // Security: Validate player is still online before calling onExit
             if (this.player != null && this.player.isOnline()) {
